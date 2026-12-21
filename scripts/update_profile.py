@@ -1,5 +1,5 @@
 import base64,datetime as dt,html,json,os,pathlib,sys,urllib.request
-from collections import Counter
+from calendar_source import public_calendar,select_calendar
 root=pathlib.Path(__file__).resolve().parents[1]
 assets=root/'assets'
 cache=root/'data/dashboard.json'
@@ -8,7 +8,7 @@ names=['lockBox','media-library-web-application']
 def fetch():
     q="""query($u:String!){user(login:$u){
     followers{totalCount}
-    contributionsCollection{contributionCalendar{weeks{contributionDays{date contributionCount}}}}
+    contributionsCollection{contributionCalendar{weeks{contributionDays{date contributionCount contributionLevel}}}}
     repositories(first:100,privacy:PUBLIC,ownerAffiliations:[OWNER]){
     totalCount nodes{name pushedAt stargazerCount}}}}"""
     req=urllib.request.Request('https://api.github.com/graphql',json.dumps(dict(query=q,variables=dict(u=user))).encode(),{'Authorization':'Bearer '+os.environ['GITHUB_TOKEN'],'Content-Type':'application/json'})
@@ -16,15 +16,28 @@ def fetch():
     if result.get('errors'): raise ValueError(result['errors'])
     u=result['data']['user']
     repos=u['repositories']
-    if repos['totalCount']>100: raise ValueError('Paginate repositories before computing stars')
-    days={a['date']:a['contributionCount'] for w in u['contributionsCollection']['contributionCalendar']['weeks'] for a in w['contributionDays']}
-    if len(days)<350:raise ValueError('Incomplete calendar')
-    return dict(days=days,mode='Contributions',repos=repos['totalCount'],followers=u['followers']['totalCount'],stars=sum(r['stargazerCount'] for r in repos['nodes']),updates={r['name']:r['pushedAt'][:10] for r in repos['nodes'] if r['name'] in names and r['pushedAt']})
+    if repos['totalCount']>100:
+        raise ValueError('Repository count exceeds this profile’s 100-repository limit')
+    api=[a for w in u['contributionsCollection']['contributionCalendar']['weeks'] for a in w['contributionDays']]
+    labels=['NONE','FIRST_QUARTILE','SECOND_QUARTILE','THIRD_QUARTILE','FOURTH_QUARTILE']
+    old=json.loads(cache.read_text()) if cache.exists() else {}
+    baseline=json.loads((root/'data/reference.json').read_text())
+    previous=old.get('days',{}) if old.get('source') else {}
+    try:
+        days,total=public_calendar(user)
+        days,total,source=select_calendar(previous,days,total,'Public GitHub calendar',baseline)
+    except (OSError,ValueError,KeyError) as exc:
+        print('::warning::Public calendar unavailable or stale. Using API.',type(exc).__name__)
+        days={x['date']:labels.index(x['contributionLevel']) for x in api}
+        total=sum(x['contributionCount'] for x in api)
+        days,total,source=select_calendar(previous,days,total,'API-visible activity',baseline)
+    print(source,min(days),max(days),'active days',sum(bool(x) for x in days.values()),'total',total)
+    return dict(updated=dt.datetime.now(dt.timezone.utc).date().isoformat(),days=days,total=total,source=source,mode='Contributions',repos=repos['totalCount'],followers=u['followers']['totalCount'],stars=sum(r['stargazerCount'] for r in repos['nodes']),updates={r['name']:r['pushedAt'][:10] for r in repos['nodes'] if r['name'] in names and r['pushedAt']})
 src=root/'source'
 d=json.loads(cache.read_text()) if '--offline' in sys.argv else fetch()
 days=d['days']
 live=d['mode']=='Contributions'
-total=sum(days.values())
+total=d['total']
 def enc(p):return base64.b64encode((src/p).read_bytes()).decode()
 teal='#1abc9c'
 red='#e74c3c'
@@ -41,7 +54,7 @@ def text(x,y,s,size=19,c=fg,t=.1,bold=False,anchor='start'):
     if t is None:return a
     return f'<g style="animation:write {max(.2,len(s)*.017):.3f}s steps({len(s)},end) {t}s both">{a}</g>'
 def save(file,h,a,color=bg):
-    heading='' if file!='profile' else "@font-face{font-family:Cond;src:url(data:font/ttf;base64,"+enc('condensed.ttf')+") format('truetype')}"
+    heading='' if file!='profile' else "@font-face{font-family:Neon;font-weight:700;src:url(data:font/otf;base64,"+enc('neon-bold.otf')+") format('opentype')}"
     out=f'''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1060" height="{h}" viewBox="0 0 1060 {h}">
 <style>@font-face{{font-family:Neon;src:url(data:font/otf;base64,{enc('neon.otf')}) format('opentype')}}{heading}
 text{{font-family:Neon,'Monaspace Neon',monospace;letter-spacing:-.5px}}
@@ -72,12 +85,12 @@ for i in range(27):
     a+='</g>'
 a+='</g>'+text(24,515,'github.com/Nidhishbhanse',18,muted,1.4)
 a+=text(441,82,'SYSTEM.INFO',16,teal)+text(1034,82,'@Nidhishbhanse',17,muted,.3,False,'end')
-a+='''<g style="animation:write .86s steps(14) .28s both"><text x="439" y="141" fill="#fff" style="font-family:'Helvetica Neue 27 Ultra Light Condensed','Helvetica Neue LT Std 27 Ultra Light Condensed','Helvetica Neue UltraLight Condensed','HelveticaNeue-UltraLightCondensed',Cond,'Arial Narrow',sans-serif;font-size:59px;font-weight:700;letter-spacing:1px;stroke:white;stroke-width:1.05px" textLength="372" lengthAdjust="spacingAndGlyphs">NIDHISH BHANSE</text></g>'''
+a+='''<g style="animation:write .86s steps(14) .28s both"><text x="439" y="141" fill="#fff" style="font-family:Neon,'Monaspace Neon',monospace;font-size:59px;font-weight:700;letter-spacing:1px;stroke:white;stroke-width:1.05px">NIDHISH BHANSE</text></g>'''
 a+=box(441,158,592,1,edge)
 for i,(key,val) in enumerate([('Role','Computer Science Undergraduate'),('Host','Dakota State University'),('Minor','Artificial Intelligence / Machine Learning'),('Research','Post-Quantum Cryptography'),('Location','Madison, South Dakota'),('Tools','Python · C# · Git · Linux'),('Focus','Software Development · Secure Computing')]):
     y=187+i*32
     a+=text(441,y,key,19,'#76d5bd',.7+i*.19,True)+text(539,y,':',18,muted,None)+text(564,y,val,18.2,fg,.84+i*.19)
-a+=box(441,399,592,1,edge)+text(441,428,'GITHUB.STATS',16,teal,1.8)+text(1034,428,max(days),16,muted,1.9,False,'end')
+a+=box(441,399,592,1,edge)+text(441,428,'GITHUB.STATS',16,teal,1.8)+text(1034,428,d.get("updated",max(days)),16,muted,1.9,False,'end')
 for i,(k,v,c) in enumerate([('PUBLIC REPOS',d['repos'],teal),('FOLLOWERS',d['followers'],gold),('REPO STARS',d['stars'],red)]):
     x=441+201*i
     a+=box(x,446,3,64,c)+text(x+16,486,v,36,fg,2+i*.12,True)+text(x+16,510,k,16,muted,2.05+i*.12)
@@ -116,7 +129,7 @@ prompt=r'C:\GitHub\Nidhishbhanse>'
 def ps(y,t):
     return text(24,y,'PS',17,'#d575c9',t)+text(56,y,prompt,17,'#f1d080',t+.07)
 a+=ps(80,.1)+text(310,80,'./activity --user Nidhishbhanse --year',17,fg,.5)
-a+=text(24,113,'[OK] '+('GitHub contributions' if live else 'Commit preview · 3 public repositories'),17,'#6ed99b',1)+text(1034,113,min(days)+'  →  '+max(days),17,muted,1,False,'end')
+a+=text(24,113,'[OK] '+d['source'],17,'#6ed99b',1)+text(1034,113,min(days)+'  →  '+max(days),17,muted,1,False,'end')
 colors=['#1c252e','#16376b','#2058b6','#2886e0','#62dada']
 start=dt.date.fromisoformat(min(days))
 start-=dt.timedelta(days=(start.weekday()+1)%7)
@@ -126,13 +139,13 @@ prev=-4
 for k,v in sorted(days.items()):
     date=dt.date.fromisoformat(k)
     w,j=divmod((date-start).days,7)
-    x=78+w*18
+    x=78+w*min(18,945//max(1,(dt.date.fromisoformat(max(days))-start).days//7))
     if date.day==1 and w-prev>=3 and w<=51:
         a+=text(x,146,date.strftime('%b'),15,fg,1)
         prev=w
-    level=0 if not v else 1 if v==1 else 2 if v<=3 else 3 if v<=6 else 4
+    level=v
     a+=box(x,163+j*20,13,13,colors[level],2,f'style="animation:pop .24s {1+w*.018:.3f}s both;transform-box:fill-box"')
-a+=text(24,335,f'{total} {d["mode"].lower()}  ·  {sum(v>0 for v in days.values())} active days',18,fg,1.55)
+a+=text(24,335,(f'{total} contributions  ·  ' if total is not None else '')+f'{sum(v>0 for v in days.values())} active days',18,fg,1.55)
 a+=text(764,334,'Less',16,muted,1.55)+text(988,334,'More',16,muted,1.55)
 for i,c in enumerate(colors):a+=box(828+i*28,321,15,15,c,2)
 a+=text(24,366,f'Streak ending {max(days)}   {run}d     /     Longest in window   {best}d',17,'#74dadd',1.75)+ps(404,2.1)+box(309,389,10,19,fg,0,'style="animation:blink 1.1s steps(2) infinite"')
