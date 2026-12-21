@@ -370,9 +370,10 @@
   "followers": 3,
   "mode": "Contributions",
   "repos": 3,
-  "source": "Profile snapshot",
+  "source": "Snapshot + public updates",
   "stars": 0,
-  "total": 33,
+  "total": null,
+  "updated": "2026-12-21",
   "updates": {
     "lockBox": "2026-12-17",
     "media-library-web-application": "2026-01-02"
